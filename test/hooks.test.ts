@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -70,22 +70,32 @@ describe("registration", () => {
     expect(b.events.some((e) => e.type === "run.ended" && (e.payload as any).reason === "superseded" && e.run === a.state.run)).toBe(true);
   });
 
-  test("SessionStart injects the Foreman contract on every source, without any target", async () => {
+  test("SessionStart injects the light contract by default and the full one for listed projects, on every source, without any target", async () => {
     const contract = (r: { stdout: string }) => {
       const out = JSON.parse(r.stdout).hookSpecificOutput;
       expect(out.hookEventName).toBe("SessionStart");
       return out.additionalContext as string;
     };
     const term = { FOREMAN_TERMINAL_ID: crypto.randomUUID() };
-    const first = contract(hook("SessionStart", { session_id: "c1", source: "startup" }, term));
+    // light (default): optional ask/page only, normal terminal summary, no mandatory ritual
+    const light = contract(hook("SessionStart", { session_id: "c1", source: "startup" }, term));
     const t1 = (await stateOf("c1"))!.state.target!;
-    expect(first).not.toContain(t1); // the PreToolUse hook stamps it; the model never sees it
-    expect(first).toContain("mcp__plugin_foreman_foreman__foreman_brief");
-    expect(first).toContain("only end-of-task summary"); // managed: card only (decided 2026-09-28)
-
+    expect(light).not.toContain(t1); // the PreToolUse hook stamps it; the model never sees it
+    expect(light).toContain('"select:mcp__plugin_foreman_foreman__foreman_ask,mcp__plugin_foreman_foreman__foreman_page"');
+    expect(light).toContain("normal terminal summary");
+    expect(light).toContain("[foreman batch <id>]");
+    for (const absent of ["mandatory)", "foreman_brief", "foreman_inbox", "foreman_handover", "only end-of-task summary"]) expect(light).not.toContain(absent);
     for (const source of ["compact", "resume", "clear"]) {
-      expect(contract(hook("SessionStart", { session_id: "c1", source }, term))).toContain("# Foreman contract");
+      expect(contract(hook("SessionStart", { session_id: "c1", source }, term))).toContain("# Foreman\n");
     }
+
+    // full: the project root is listed in config.json → today's mandatory protocol, mode-specific
+    writeFileSync(join(home, "config.json"), JSON.stringify({ full_contract_projects: [`${cwd}/`] }));
+    const full = contract(hook("SessionStart", { session_id: "c3", source: "startup" }, { FOREMAN_TERMINAL_ID: crypto.randomUUID() }));
+    expect(full).toContain("# Foreman contract (mandatory)");
+    expect(full).toContain("mcp__plugin_foreman_foreman__foreman_brief");
+    expect(full).toContain("only end-of-task summary"); // managed: card only (decided 2026-09-28)
+    expect(full).toContain("Pages: foreman_page");
     const obs = contract(hook("SessionStart", { session_id: "c2", source: "startup" }));
     expect(obs).toContain("normal terminal summary AND call foreman_handover"); // observed: summary + card
   });

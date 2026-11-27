@@ -11,7 +11,7 @@ Open this when touching PTYs, snapshots/replay, the socket protocol, or `foreman
 | `src/shared/ptyproto.ts` | Protocol v1 types + NDJSON framing (`FrameReader`), limits, base64 helpers. |
 | `src/ptyd/server.ts` | Unix socket server (`run/ptyd.sock`), connections, op dispatch, `terminal` broadcasts. |
 | `src/ptyd/terminal.ts` | One PTY: `Bun.spawn({terminal})` + `@xterm/headless` + serialize, seq stream, delta ring, viewers, writer lease, idle `submit`. |
-| `src/ptyd/readiness.ts` | Reads Claude's idle-prompt state from the emulator: OSC 9;4 progress + input-box layout. **Version-coupled** — recheck after a Claude Code upgrade. |
+| `src/ptyd/readiness.ts` | Reads Claude's idle-prompt state from the emulator: OSC 9;4 progress + input-box layout. **Version-coupled** — recheck after a Claude Code upgrade. A possible replacement (mod `$.prompt.submit`) is unbuilt: [TODO/02_mods_and_c11.md](../TODO/02_mods_and_c11.md). |
 | `src/shared/ptyclient.ts` | `PtyClient` used by the CLI, daemon and tests; `Outbox` (bounded send queue) shared with the server. |
 | `src/cli/services.ts` | `ensurePtyd`, `startDetached` (detached service start, logs in `~/.foreman/logs/`). |
 | `src/cli/commands/{run,attach,ls,kill,ptyd}.ts` | CLI. Detach prefix is `Ctrl-]` then `d` (`t` takeover, `Ctrl-]` literal). |

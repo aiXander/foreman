@@ -1,13 +1,14 @@
 // Daemon security (plan §16) and projection behaviour, against a real server on a random port.
 // ptyd is intentionally absent: the daemon must still serve and report it as down.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const home = mkdtempSync(join(tmpdir(), "foreman-daemon-"));
 process.env.FOREMAN_HOME = home;
 process.env.FOREMAN_CLAUDE_SESSIONS_DIR = join(home, "no-claude-registry");
+process.env.FOREMAN_CLAUDE_PROJECTS_DIR = join(home, "claude-projects");
 
 const { Auth, loadOrCreateSecret, COOKIE } = await import("../src/daemon/auth");
 const { Projection } = await import("../src/daemon/projection");
@@ -20,6 +21,7 @@ const { Pins } = await import("../src/daemon/pins");
 const { appendSessionEvents } = await import("../src/shared/store");
 const { claimNext, createBatch, settle } = await import("../src/shared/delivery");
 const { registerSessionStart } = await import("../src/shared/registration");
+const { processStart } = await import("../src/shared/proc");
 
 const port = 20000 + Math.floor(Math.random() * 20000);
 const origin = `http://127.0.0.1:${port}`;
@@ -33,6 +35,8 @@ let trays: InstanceType<typeof Trays>;
 let stops: InstanceType<typeof StopControl>;
 
 beforeAll(async () => {
+  // The Hub resolves claude from config.json: pin it to a no-op so no test can start a real model run.
+  writeFileSync(join(home, "config.json"), JSON.stringify({ claude_executable: "/usr/bin/true" }));
   secret = loadOrCreateSecret();
   const auth = new Auth(secret, config);
   projection = new Projection();
@@ -217,4 +221,106 @@ describe("projection + stream", () => {
     expect(after.session.delivery).toMatchObject({ queued: 1, held: null });
     expect(after.session.delivery.waiting).toContain("idle"); // observed, not working: waits for a hook
   });
+});
+
+describe("feed", () => {
+  test("a registry-only session gets its title, preview, thread, attention and board triage from Claude's transcript; a read mark clears unread", async () => {
+    const { appendFileSync, mkdirSync, unlinkSync, utimesSync, writeFileSync } = require("node:fs") as typeof import("node:fs");
+    const auth = { Authorization: `Bearer ${secret}` };
+    const sid = crypto.randomUUID();
+    const regDir = process.env.FOREMAN_CLAUDE_SESSIONS_DIR!;
+    mkdirSync(regDir, { recursive: true });
+    const regFile = join(regDir, `${process.pid}.json`);
+    const register = (status: string) => writeFileSync(regFile, JSON.stringify({ pid: process.pid, sessionId: sid, cwd: home, name: "reg-name", status, procStart: processStart(process.pid) }));
+    register("busy");
+    // A print-mode run (Foreman's own digest summariser among them) registers too, as kind "interactive": not a session.
+    const sdkSid = crypto.randomUUID();
+    writeFileSync(join(regDir, `${process.ppid}.json`), JSON.stringify({ pid: process.ppid, sessionId: sdkSid, cwd: home, kind: "interactive", entrypoint: "sdk-cli", status: "busy", procStart: processStart(process.ppid) }));
+    const dir = join(process.env.FOREMAN_CLAUDE_PROJECTS_DIR!, "-some-slug");
+    mkdirSync(dir, { recursive: true });
+    const file = join(dir, `${sid}.jsonl`);
+    const e = (uuid: string, type: string, rest: object) => JSON.stringify({ uuid, type, timestamp: new Date(Date.now() - 90_000).toISOString(), isSidechain: false, ...rest });
+    const lines = [
+      e("u1", "user", { promptId: "p1", message: { role: "user", content: "Fix the login bug" } }),
+      e("a1", "assistant", { message: { content: [{ type: "thinking", thinking: "hidden" }, { type: "tool_use", id: "t1", name: "Edit", input: { file_path: join(home, "src/login.ts") } }] } }),
+      e("r1", "user", { toolUseResult: { big: "x".repeat(600_000) }, message: { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } }), // oversize: skipped
+      "{ not json",
+      e("s1", "assistant", { isSidechain: true, message: { content: [{ type: "text", text: "SUBAGENT TEXT" }] } }),
+      e("a2", "assistant", { message: { content: [{ type: "text", text: "## Fixed\nThe **login** bug is gone." }] } }),
+      e("m1", "user", { isMeta: true, message: { content: "<system-reminder>meta</system-reminder>" } }),
+      e("u2", "user", { promptId: "p2", message: { content: [{ type: "text", text: "Ship it?" }] } }),
+      e("a3", "assistant", { message: { content: [{ type: "tool_use", id: "q1", name: "AskUserQuestion", input: { questions: [{ question: "Deploy now?", options: [{ label: "Yes" }, { label: "No" }] }] } }] } }),
+      JSON.stringify({ type: "ai-title", aiTitle: "Fix login bug" }),
+    ];
+    const settle = () => utimesSync(file, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    writeFileSync(file, lines.slice(0, 3).join("\n") + "\n"); // mid-turn: the Edit has run
+    settle();
+    const view = async (want: (v: any) => boolean) => {
+      for (let i = 0; i < 60; i++) {
+        const r = (await (await api("/api/v1/sessions", { headers: auth })).json()) as any;
+        const v = r.sessions.find((s: any) => s.id === `reg-${sid}`);
+        if (v && want(v)) return v;
+        await Bun.sleep(100);
+      }
+      throw new Error("view never reached the expected state");
+    };
+
+    // Working: what it was asked and its latest step (tool name + relative path, never the tool's input).
+    const working = await view((v) => v.triage === "working" && v.turn_tools === 1);
+    expect(((await (await api("/api/v1/sessions", { headers: auth })).json()) as any).sessions.some((x: any) => x.native_id === sdkSid)).toBe(false);
+    expect(working).toMatchObject({ task: "Fix the login bug", doing: "Edit src/login.ts", turn_started_at: expect.any(String), digest: null });
+
+    appendFileSync(file, lines.slice(3).join("\n") + "\n");
+    settle();
+    register("idle");
+    const asking = await view((v) => v.attention === "needs_you");
+    expect(asking).toMatchObject({ title: "Fix login bug", attention_reason: "Deploy now?", preview: "Fixed The login bug is gone." });
+    expect(asking).toMatchObject({ triage: "blocked", triage_reason: "Deploy now?", task: "Ship it?", doing: null, turn_tools: 0 });
+
+    const thread = (await (await api(`/api/v1/sessions/reg-${sid}/thread`, { headers: auth })).json()) as any;
+    expect(thread).toMatchObject({ session: `reg-${sid}`, title: "Fix login bug", available: true, more_before: null, last_entry: "a3", read_upto: null });
+    expect(thread.turns).toEqual([
+      { id: "u1", at: expect.any(String), prompt: "Fix the login bug", replies: [{ uuid: "a2", at: expect.any(String), text: "## Fixed\nThe **login** bug is gone." }], tools: { count: 1, names: ["Edit"], paths: [join(home, "src/login.ts")] }, open_question: null },
+      { id: "u2", at: expect.any(String), prompt: "Ship it?", replies: [], tools: { count: 1, names: ["AskUserQuestion"], paths: [] }, open_question: { question: "Deploy now?", options: ["Yes", "No"] } },
+    ]);
+    const page = (await (await api(`/api/v1/sessions/reg-${sid}/thread?limit=1`, { headers: auth })).json()) as any;
+    expect(page.turns.map((t: any) => t.id)).toEqual(["u2"]);
+    const older = (await (await api(`/api/v1/sessions/reg-${sid}/thread?limit=1&before=${page.more_before}`, { headers: auth })).json()) as any;
+    expect([older.turns.map((t: any) => t.id), older.more_before]).toEqual([["u1"], null]);
+
+    // The human answers and the turn ends: unread until the read mark reaches the newest entry.
+    appendFileSync(file, [e("r2", "user", { toolUseResult: {}, message: { content: [{ type: "tool_result", tool_use_id: "q1" }] } }), e("a4", "assistant", { message: { content: [{ type: "text", text: "Deployed." }] } })].join("\n") + "\n");
+    settle();
+    const review = await view((v) => v.attention === "unread");
+    expect(review).toMatchObject({ preview: "Deployed.", triage: "review", triage_reason: "Finished, nothing asked", digest: { headline: "Deployed.", for_entry: "a4", source: "heuristic" } });
+
+    // A finished turn that asks something and hands over a command: decide.
+    const recap = "**The key is rotated.**\n\n## Decisions for you\n- Revoke the old key now?\n\n! make deploy";
+    appendFileSync(file, [e("u3", "user", { message: { content: "Rotate the key" } }), e("a5", "assistant", { message: { content: [{ type: "text", text: recap }] } })].join("\n") + "\n");
+    settle();
+    const decide = await view((v) => v.triage === "decide");
+    expect(decide).toMatchObject({ triage_reason: "Asks 1 thing · Wants 1 command run", digest: { asks: ["Revoke the old key now?"], ship: ["make deploy"] } });
+    const read = (body: unknown) => api(`/api/v1/sessions/reg-${sid}/read`, { method: "POST", headers: { ...auth, Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect((await read({ upto: "a5" })).status).toBe(200);
+    expect((await view((v) => v.attention === "quiet")).triage).toBe("idle");
+
+    // Stale: an unread turn older than the settings' window drops to idle with its age.
+    const settings = (body?: unknown) =>
+      api("/api/v1/settings", body === undefined ? { headers: auth } : { method: "PUT", headers: { ...auth, Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    expect(await (await settings()).json()).toEqual({ model_digests: false, stale_after_hours: 12, briefing: "auto", briefing_min_minutes: 5, briefing_model: "opus" });
+    expect((await settings({ stale_after_hours: 0 })).status).toBe(400);
+    expect((await read({ upto: null })).status).toBe(200);
+    expect(await (await settings({ stale_after_hours: 0.01 })).json()).toMatchObject({ model_digests: false, stale_after_hours: 0.01 });
+    expect((await view((v) => v.triage === "idle")).triage_reason).toMatch(/^Finished \d+ min ago$/);
+    expect((await settings({ stale_after_hours: 12 })).status).toBe(200);
+    await view((v) => v.triage === "decide");
+
+    // Ended while unread: the row stays until read, then drops out.
+    unlinkSync(regFile);
+    unlinkSync(join(regDir, `${process.ppid}.json`));
+    expect((await view((v) => v.state === "dead")).attention).toBe("unread");
+    expect((await read({ upto: "a5" })).status).toBe(200);
+    const after = (await (await api("/api/v1/sessions", { headers: auth })).json()) as any;
+    expect(after.sessions.some((s: any) => s.id === `reg-${sid}`)).toBe(false);
+  }, 20_000); // two registry polls (2 s each)
 });

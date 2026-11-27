@@ -1,7 +1,7 @@
 // Human steering over HTTP (plan §9.1): the persisted send tray, Send (freeze + clear), Pause,
 // batch cancel/retarget and decision review — real daemon, real journals, no ptyd, no model.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -34,6 +34,8 @@ let hub: InstanceType<typeof Hub>;
 let ptyd: InstanceType<typeof PtydLink>;
 
 beforeAll(async () => {
+  // The Hub resolves claude from config.json: pin it to a no-op so no test can start a real model run.
+  writeFileSync(join(home, "config.json"), JSON.stringify({ claude_executable: "/usr/bin/true" }));
   const secret = loadOrCreateSecret();
   bearer = { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" };
   projection = new Projection();

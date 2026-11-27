@@ -16,7 +16,7 @@ the human-batch queue every delivery route claims from (the routes themselves: h
 | `src/shared/peers.ts` | Per-project peers: `readPeers` (disk reader with a time budget), `buildPeers` (pure), `contractPeers` (the SessionStart block). |
 | `src/shared/work.ts` | `WorkState` fold (brief, progress, items, handover, batches → attempts → receipts), `batchStatus`, `queueHead`, `isActionable`/`openCounts`. Pure. |
 | `src/shared/delivery.ts` | `createBatch` (freeze a Send), `claimNext` / `settle` / `retryBatch` / `onUserPrompt`, human `cancelBatch` / `retargetBatch` / `markReviewed`, rendering (`renderBatch` = the tray preview, `staleReason` = tray conflicts), hook framing (`hookContext`), idle lead (`idleLead`), marker parsing. |
-| `src/shared/contract.ts` | The SessionStart contract text (mode-specific), plus the peers block when there are peers. |
+| `src/shared/contract.ts` | The SessionStart contract text: light (default) or full (mode-specific), plus the peers block when there are peers. |
 | `src/mcp/main.ts` | Stdio sidecar → `plugin/dist/mcp.js`. MCP TS SDK **v2** (`@modelcontextprotocol/server`, spec 2026-07-28). |
 | `src/cli/commands/call.ts` | `foreman call <tool> '<json>'` — CLI mirror; fills `request_id`, skips the terminal-ownership check. |
 | `plugin/.mcp.json`, `plugin/bin/foreman-mcp` | Plugin MCP registration; shim finds bun and fails loudly (unlike the hook shim). |
@@ -36,8 +36,21 @@ the human-batch queue every delivery route claims from (the routes themselves: h
   prompt rule. The hook's `allow` also means no Foreman tool ever prompts for permission, managed or
   observed; the `--allowedTools=` flag below is now only a backstop.
 - SessionStart prints the contract as `additionalContext` on **every** source (startup/resume/clear/
-  compact), since `/clear` and compaction drop it. It names the deferred tools as one
-  `ToolSearch select:` line and tells the model to load the skill.
+  compact), since `/clear` and compaction drop it. Two kinds, each naming its deferred tools as one
+  `ToolSearch select:` line:
+  - **light** (default, `# Foreman`): Foreman watches; the agent works and writes its normal terminal
+    summary; `foreman_ask` / `foreman_page` are optional (plus `foreman_peers` when there is a peers
+    block); `[foreman batch <id>]` messages are the human's; a result easier seen than read goes in a
+    self-contained HTML file. Nothing mandatory, no ack ritual. Why: the mandatory card protocol cost
+    every session tool calls and buried the terminal summary, while the card is only one way to read a
+    session.
+  - **full** (`# Foreman contract (mandatory)`): brief/progress/handover, `foreman_inbox` acks, the
+    Pages section, and for managed sessions "the card is your only summary". A project opts in by
+    listing its canonical root (`projectRoot`: the git worktree root) in `full_contract_projects` in
+    `~/.foreman/config.json`; the hook compares it with the session manifest's `project`.
+  The skill opens by telling the model which kind it has. Pinned by `test/hooks.test.ts` (one
+  assertion set per kind). Trap: batch delivery text (`delivery.ts`) still asks for a `foreman_inbox`
+  ack under either kind.
 - `target → session` via `sessions/by-target/<target>` (written at registration, rebuildable;
   falls back to scanning manifests for older journals). Inside the lock the handler folds the
   journal and requires `state.target === target` and a live run, else `STALE_TARGET`; unknown →

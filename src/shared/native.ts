@@ -18,6 +18,8 @@ export interface NativeRow {
   proc_start: string | null;
   version: string | null;
   kind: string | null;
+  /** How it was started: "cli" for a terminal TUI; print-mode and SDK runs say "sdk-…" (and still kind "interactive"). */
+  entrypoint?: string | null;
   live: Liveness;
 }
 
@@ -57,6 +59,7 @@ export function readNativeRegistry(dir = nativeSessionsDir()): NativeRow[] {
       proc_start: str(d.procStart),
       version: str(d.version),
       kind: str(d.kind),
+      entrypoint: str(d.entrypoint),
     });
   }
   const starts = processStarts(rows.map((r) => r.pid));

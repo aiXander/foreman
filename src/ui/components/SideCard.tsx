@@ -22,7 +22,7 @@ export function SideCard({ s, onOpenCard, onOpenTerminal, onUnauthorized }: { s:
         <Lamp state={s.state} />
         <span className="min-w-0 flex-1 truncate text-ink">{`${sessionTitle(s)} · ${stateLabel[s.state].toLowerCase()}`}</span>
         <button type="button" className="btn-link text-[12.5px]" onClick={onOpenCard}>
-          Full card
+          Thread
         </button>
         {onOpenTerminal ? (
           <button type="button" className="btn-link text-[12.5px]" onClick={onOpenTerminal}>

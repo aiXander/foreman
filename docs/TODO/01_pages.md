@@ -42,12 +42,12 @@ about direct edits, as a diff at the top of its next batch.
 
 ## Open work
 
-Order: the CRM's live exit check (P2, built) → P4 → phase 4 inbox → full switch from c11. P3 and P5 when they earn it.
+Order: set by [00_roadmap.md](00_roadmap.md). Pages run beside its phases: the CRM's live exit check (P2, built) first, P3 and P5 when they earn it. P4 moved to [04_rich_output.md](04_rich_output.md).
 
 | Step | Work | Exit evidence | Estimate |
 |---|---|---|---|
 | **P2 · CRM live exit check** | Built (see Shipped). Left: run the CRM's exit check steps 2–6 with Xander on his real data (real Claude turns: the Voka talk, a transcript, no clobber, edit diff, Fresh agent), then a week of every CRM update through the page. Watch in that week: whether the 2 KB diff budget and its hunk headers are enough for the agent; whether a page action should send a tell by itself (dragging to `won`). | The CRM's exit check, live | with Xander |
-| **P4 · Rich card output** | A coding agent can put diagrams, tables, colour or images into its handover, decisions and notes on the common card. Mechanism open: richer Markdown (Mermaid, tables, project images) vs. an agent-written HTML fragment in a small sandboxed frame inside the card (leaning the latter: the same "HTML is the interface" idea everywhere). **Its own short grill with Xander after the CRM trial.** Then the card/page layout. | Xander judges a real coding session's card: does it beat reading the terminal? | tbd |
+| **P4 · Rich card output** | Moved: the rich content is the agent's reply in the thread, plus agent-written HTML opened inline. See [04_rich_output.md](04_rich_output.md). | — | — |
 | **P3 · Point at it** | Alt-click any element → tell with its selector + trimmed `outerHTML` ("this one, smaller"). Needs a small injected script, the one exception to "no injection"; decide then. | — | ~0.5 d |
 | **P5 · Starter page** | One `starter.html` shipped with the Foreman skill (a small helper: `tell()`, save with `If-Match` + 412 retry, view state in `sessionStorage`), extracted from what proves reusable in the CRM page. Projects copy it and own their copy (fonts, styling, features grow per project); Foreman's server never knows about it. A file, not a component library. Timing: with P4, or when a second project wants a page. | A second project's page forked from it | ~0.25 d |
 

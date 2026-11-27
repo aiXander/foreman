@@ -12,17 +12,16 @@ responds, and may reshape the page. Every agent stays a real, unmodified Claude 
 commands, permission prompts, its own tools); Foreman adds the surface and the channel back, never a
 replacement agent runtime. It is Xander's tool first (public maybe later), and it earns replacing his
 terminal multiplexer (c11) only if the visual surface clearly lets him take in more from agents than
-reading terminal text. Two consequences guide every design call:
+reading terminal text. Every design call follows from this:
 
 - **Thin over structured.** Agents are good at writing HTML and humans at reading it, so rich UI is a
   plain HTML page the agent edits with its own tools (D20). Foreman adds only what an agent can't do
   itself: hosting, showing, reloading, saving the human's direct edits to data files the agent declared
   writable, and carrying what the human says back as messages. No component
   catalogs, schemas or per-domain APIs.
-- **Native over bespoke.** Agents work with what Claude Code already does: Read/Edit/Grep, Bash with `jq`,
-  git, its own permission and checkpoint machinery. Foreman never adds helper scripts, write formats or
-  write rituals for agents; their instructions say *what* to change, in plain words (a project's
-  `CLAUDE.md`, the skill), never a custom tool to do it with.
+- **Native over bespoke.** Agents use what Claude Code already has (Read/Edit/Grep, Bash with `jq`, git,
+  its permission and checkpoint machinery). Foreman adds no helper scripts, write formats or write
+  rituals; agent instructions (a project's `CLAUDE.md`, the skill) say *what* to change in plain words.
 - **Attention is the product.** The measure is the human's effort to supervise and steer: cards with
   goal/progress/needs-you, answers by clicking, one Send per batch, one click to the live terminal.
 
@@ -30,16 +29,24 @@ How: a Bun terminal host (`ptyd`) runs the real Claude TUIs; a Claude plugin (ho
 records what each session does and lets it report; a local daemon (`foremand`) + React UI show it all.
 Single user, local only, macOS first, MIT. Nothing is deployed.
 
-**Built:** phase 1 (managed terminals, session journals, passive hooks, authenticated daemon,
-session list/card/terminal UI, launcher) and phase 2 (the `foreman_*` MCP protocol with hook-stamped
-session targets, batch delivery with Retry, send tray / Send / Pause / Stop, card sections, safe Markdown,
-per-project peers via Claude's native `SendMessage`), and phase 3 steps P1 + P1b, pages (`foreman_page`, a
-page listener on `localhost` that serves the folder and lets the page save its declared data files, Page
-mode, tells, pins) and the CRM trial's build (P2: the CRM page in `~/Documents/me/CRM` saving through
-Foreman; P2a Fresh agent; P2b the page-edit diff on each batch). **Next:** the CRM's live exit check with Xander
-(its `docs/TODO/agentic_crm.md`), then rich card output (the adoption test), then phase 4 (global inbox +
-attention), then the full switch from c11.
-Plan: `docs/TODO/`.
+**Built:** phases 1–2 (terminal host, journals, hooks, daemon + UI, the `foreman_*` protocol, batch
+delivery, Send/Pause/Stop, peers via Claude's native `SendMessage`) and phase 3's pages, including the CRM
+trial (the page in `~/Documents/me/CRM`, saving through Foreman).
+
+**Heading (re-planned 2026-11-26 after a usage review: the built version went unused because it only
+showed sessions launched inside it and showed less than their terminals):** Foreman becomes the place
+to read and answer every Claude session on the machine while c11 stays the place they run. In order:
+the feed (all live sessions with title, state, unread and latest reply, read from Claude's own files
+with no plugin), then jump/reply/notifications beside c11, rich rendering of replies (the adoption
+test) and always-on setup, then a week of daily use that decides what is removed. ptyd, the send
+tray and the brief/progress/handover tools are frozen until then: nothing new is built on them.
+The destination Xander set: Foreman becomes an agent on a strong model that sits between him and
+the workers (briefs him, routes his answers, decides routine asks under a policy he owns), with the
+deterministic board underneath it. Workspaces, macros, Codex and phone access wait. The authority for order
+and for the decisions behind it is `docs/TODO/00_roadmap.md`; if the two disagree, the
+roadmap wins and this paragraph gets fixed.
+
+**This codebase is yours:** how it's built is your call, and you'll keep building on it.
 
 ## Blast radius
 
@@ -49,8 +56,8 @@ a prompt is sent), and services under a temporary `FOREMAN_HOME`.
 Ask first: anything that writes `~/.claude/` (installing the plugin user-wide, settings, hooks),
 sending prompts to real Claude sessions beyond a one-line `--model haiku` smoke (this includes the
 `scripts/spike/gate*.ts` probes: each runs a few haiku turns under `/tmp/fh`),
-`scripts/phase2-delivery-demo.ts` (~7 haiku turns), `scripts/phase2-exit-demo.ts` (~10 haiku turns, two named sessions that message each other), and `foreman down --ptyd` / killing ptyd
-against the real `~/.foreman` (it ends every managed agent).
+`scripts/phase2-delivery-demo.ts` (~7 haiku turns) and `scripts/phase2-exit-demo.ts` (~10), and
+`foreman down --ptyd` / killing ptyd against the real `~/.foreman` (it ends every managed agent).
 
 ## Documentation map
 
@@ -62,7 +69,7 @@ against the real `~/.foreman` (it ends every managed agent).
 | [docs/reference/pages.md](docs/reference/pages.md) | touching `foreman_page` / `writable`, the page listener (`page-server.ts`: reads, `PUT` writes, backups), pins (`pins.ts`, self-write suppression), the tell route / `TellGate`, the Page mode, or anything about the page origin vs the daemon cookie |
 | [docs/reference/plugin-hooks.md](docs/reference/plugin-hooks.md) | touching `plugin/` or `src/hooks/`, building hook delivery / MCP / skill (verified mechanisms and namespaces), or after a Claude Code upgrade changes hook payloads |
 | [docs/reference/daemon-and-ui.md](docs/reference/daemon-and-ui.md) | touching the daemon, auth, the API contract, SSE, the terminal WebSocket, the idle-delivery worker, delivery display/Retry, the send tray / Send / Pause / Stop routes, or the UI card |
-| [docs/TODO/](docs/TODO/) | planning the next phase; the build plan's contracts for unbuilt work live there |
+| [docs/TODO/](docs/TODO/) | planning or building the next phase: start at `00_roadmap.md` |
 
 ## Debugging priors
 
@@ -74,7 +81,7 @@ against the real `~/.foreman` (it ends every managed agent).
 - Foreman tools missing / "server failed" in Claude → `plugin/dist/mcp.js` not built, or bun not
   found by `plugin/bin/foreman-mcp` (it logs to stderr). A Foreman call refused with "could not
   identify this session" or prompting for permission → the PreToolUse hook didn't stamp it
-  (`plugin/dist/hook.js` not built; `src/hooks/stamp.ts`). The model never passes `target` itself.
+  (`plugin/dist/hook.js` not built; `src/hooks/stamp.ts`).
 - A batch sits queued on an idle managed session → the card's "Sent to the agent" line carries the
   idle worker's reason (writer lease held, draft in the box, dialog); nothing is typed on a guess.
 - A hosted Claude never registers (no SessionStart) in a new cwd → it is sitting on the folder-trust
@@ -95,19 +102,17 @@ against the real `~/.foreman` (it ends every managed agent).
 
 ## Layout
 
-- `src/shared/` — contracts and storage used by every process: paths, lock, journal, event schemas,
-  registration, reducer, ptyd protocol + client, daemon API types (`api.ts`), the agent protocol
-  (`protocol.ts` schemas, `tools.ts` handlers, `work.ts` fold, `delivery.ts` queue, `contract.ts`).
+- `src/shared/` — contracts and storage every process uses: journals, locks, registration, reducer,
+  ptyd protocol + client, daemon API types (`api.ts`), the agent protocol.
 - `src/ptyd/` — terminal host. No model or journal work here.
 - `src/daemon/` — projection, evidence merge, HTTP/SSE/WS, launcher, idle-delivery worker, delivery display,
-  send trays (`trays.ts`, in `ui/events.jsonl`), Stop (`stopper.ts`), page pins + the page listener
-  (`pins.ts`, `page-server.ts`).
+  send trays (`trays.ts`, stored in `ui/events.jsonl`), Stop (`stopper.ts`), pins and the page listener.
 - `src/hooks/` — hook entrypoint, bundled into `plugin/dist/hook.js`.
 - `src/mcp/` — stdio MCP sidecar, bundled into `plugin/dist/mcp.js` (MCP TS SDK v2).
 - `src/cli/` — `foreman` CLI; `main.ts` lazily loads `commands/*`.
 - `src/ui/` — React SPA; built to `dist/ui/` (gitignored) and served by the daemon.
 - `plugin/` — the Claude plugin package (hooks, `.mcp.json`, `skills/foreman/`; its `reference.md` is
-  generated by `scripts/gen-skill-reference.ts`). `scripts/` — exit-evidence demos; `scripts/spike/` holds
+  generated: re-run `bun scripts/gen-skill-reference.ts` after schema edits). `scripts/` — exit-evidence demos; `scripts/spike/` holds
   the phase-0 gate probes and a spike plugin (real Claude; not product code). `test/` — `bun test`
   suites; `test/fixtures/fake-claude.ts` imitates Claude's input box for the submit tests.
 
@@ -124,15 +129,13 @@ against the real `~/.foreman` (it ends every managed agent).
    tail as a substitute.
 5. Every browser-reachable route goes through `src/daemon/auth.ts`; no permissive CORS, no secrets
    in the SPA, agent strings rendered as text only.
-6. Other agents often work in this tree at the same time: stage your own files by path.
 
 ## Definition of done
 
 `bun test` green (run twice for anything touching ptyd, locks or timing),
 `bun run typecheck` clean, `bun run build` succeeds, `fallow audit` clean for changed files
 (known false positives: daemon class members reached through `Deps`), UI changes checked in a
-real browser (see the daemon doc's headless-Chrome recipe), and the doc pass done: reference docs
-updated, the TODO plan drained. Commits only when asked.
+real browser (see the daemon doc's headless-Chrome recipe), and the doc pass done.
 
 ## Invariants
 
@@ -146,18 +149,8 @@ updated, the TODO plan drained. Commits only when asked.
 ## Commands
 
 ```bash
-bun install
-bun run build                 # plugin bundles (hook + MCP sidecar) + UI
-bun test                      # all suites (~13 s)
-bun run typecheck             # server + UI tsconfigs
+bun src/cli/main.ts help      # the foreman CLI (run/attach/ls/kill/up/down/open/status/call)
 bun src/cli/main.ts up        # start ptyd + foremand (logs in ~/.foreman/logs/)
 bun src/cli/main.ts open      # sign the browser in (one-use 60 s link)
-bun src/cli/main.ts run claude [args]   # managed Claude; detach Ctrl-] d
-bun src/cli/main.ts ls | attach <id> | kill <id> | status | down [--ptyd]
-bun src/cli/main.ts call <tool> '<json>'  # protocol tool via CLI (MCP mirror)
-bun scripts/gen-skill-reference.ts       # regenerate the skill's schema reference after schema edits
-bun scripts/phase1-demo.ts    # real-Claude phase-1 exit evidence (isolated home)
-bun scripts/phase2-delivery-demo.ts  # real-haiku delivery exit evidence in /tmp/fh (ask first)
-bun scripts/phase2-exit-demo.ts      # real-haiku phase-2 exit evidence: task loop, peers, Stop (ask first)
 ```
 Isolate any experiment with `FOREMAN_HOME=/tmp/fh FOREMAN_PORT=7801` (keep the path short).

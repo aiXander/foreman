@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import { Hono } from "hono";
-import type { LaunchRequest, PinAgentResponse, SendRequest, SessionDetailResponse, SessionsResponse, TellRequest, TrayPutRequest, WorkView, WsClientFrame, WsServerFrame } from "../shared/api";
+import type { BriefingAskRequest, BriefingState, LaunchRequest, PinAgentResponse, ReadRequest, SendRequest, SessionDetailResponse, Settings, SessionsResponse, TellRequest, ThreadResponse, TrayPutRequest, WorkView, WsClientFrame, WsServerFrame } from "../shared/api";
 import type { Config } from "../shared/config";
 import { cancelBatch, createBatch, markReviewed, retargetBatch, retryBatch, tellNote } from "../shared/delivery";
 import { JournalError } from "../shared/journal";
@@ -21,6 +21,7 @@ import type { Hub } from "./hub";
 import { pageOrigin } from "./page-server";
 import { startPrompt, type Pins } from "./pins";
 import type { Projection } from "./projection";
+import { isReadMark } from "./reads";
 import type { StopControl } from "./stopper";
 import type { Trays } from "./trays";
 import type { PageEdits } from "./page-edits";
@@ -39,6 +40,7 @@ const TOOL_STATUS: Record<ErrorCode, 400 | 404 | 409 | 503> = {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Daemon-side ceiling on tells per pin (the host frame has its own, tighter one). */
 const TELL_LIMIT = { count: 20, windowMs: 60_000 };
+const THREAD_LIMIT = { default: 20, max: 100 };
 
 interface WsData {
   terminalId: string;
@@ -127,6 +129,54 @@ function buildApp(d: Deps): Hono {
       tray: state ? d.trays.view(state) : { revision: 0, batch_id: null, actions: [], preview: null, preview_bytes: 0, blocked: "This session can't be steered from Foreman." },
     };
     return c.json(body);
+  });
+
+  // The session's conversation, read from Claude's own transcript at request time (feed plan).
+  app.get("/api/v1/sessions/:id/thread", (c) => {
+    const before = c.req.query("before") ?? null;
+    const limit = Number(c.req.query("limit") ?? THREAD_LIMIT.default);
+    if (before !== null && !isReadMark(before)) throw new HttpError(400, "before must be a turn id");
+    if (!Number.isInteger(limit) || limit < 1 || limit > THREAD_LIMIT.max) throw new HttpError(400, `limit must be 1–${THREAD_LIMIT.max}`);
+    const body: ThreadResponse | null = d.hub.thread(c.req.param("id"), before, limit);
+    if (!body) throw new HttpError(404, "no such session");
+    return c.json(body);
+  });
+
+  app.post("/api/v1/sessions/:id/read", async (c) => {
+    const body = await jsonBody<Partial<ReadRequest>>(c.req.raw);
+    if (!("upto" in body) || !isReadMark(body.upto)) throw new HttpError(400, "upto (an entry id, or null) is required");
+    if (!d.hub.markRead(c.req.param("id"), body.upto)) throw new HttpError(404, "no such session");
+    return c.json({ ok: true });
+  });
+
+  // Board settings (docs/TODO/06_board.md): model digests, the stale window, the briefer. Only known keys are kept.
+  app.get("/api/v1/settings", (c) => c.json(d.hub.settings() satisfies Settings));
+
+  app.put("/api/v1/settings", async (c) => {
+    const body = await jsonBody<Record<string, unknown>>(c.req.raw);
+    try {
+      return c.json(d.hub.updateSettings(body) satisfies Settings);
+    } catch (e) {
+      if (e instanceof TypeError) throw new HttpError(400, e.message);
+      throw e;
+    }
+  });
+
+  // The briefer (docs/TODO/07_foreman_agent.md, F1): read-only, so these spend usage but change nothing else.
+  app.get("/api/v1/briefing", (c) => c.json(d.hub.briefer.state() satisfies BriefingState));
+
+  app.post("/api/v1/briefing/refresh", (c) => {
+    const started = d.hub.briefer.refresh();
+    if (typeof started === "string") throw new HttpError(409, started);
+    return c.json(d.hub.briefer.state() satisfies BriefingState, 202);
+  });
+
+  app.post("/api/v1/briefing/ask", async (c) => {
+    const body = await jsonBody<Partial<BriefingAskRequest>>(c.req.raw);
+    if (typeof body.question !== "string") throw new HttpError(400, "question (a string) is required");
+    const r = await d.hub.briefer.ask(body.question);
+    if ("error" in r) throw new HttpError(r.status, r.error);
+    return c.json(r);
   });
 
   // ---- steering (plan §9.1): tray edits, Send, Pause, Stop, batch cancel/retarget, decision review.

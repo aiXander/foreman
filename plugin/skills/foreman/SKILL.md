@@ -5,6 +5,8 @@ description: Foreman supervision protocol — brief, progress, items, questions,
 
 # Foreman protocol
 
+**Which contract applies.** Your SessionStart context names it. `# Foreman` is the **light** contract (the default): Foreman only watches, you write your normal terminal summary, and everything in this skill is optional: use `foreman_ask` or `foreman_page` when they help, the rest only if you want to. `# Foreman contract (mandatory)` is the **full** contract, set for this project by the human: then the protocol below is required as written.
+
 The human runs many Claude sessions at once and supervises them through Foreman, a local dashboard. Each session is a **card**: your brief, a progress bar, the items that need them, and your handover. They read cards instead of terminals, answer by clicking, and press **Send**; what they send reaches you as a **batch**. Your job on the protocol side is to keep your card true and cheap to read, so one human can steer many sessions.
 
 Foreman identifies your session on every call by itself (a hook stamps it on), so there is no id to pass and nothing to update after `/clear` or `/resume`. The tools work only for you, the main agent: a subagent's Foreman call is refused, so keep Foreman work out of subagent prompts.

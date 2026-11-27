@@ -67,6 +67,175 @@ export interface SessionView {
   stop: StopInfo | null;
   /** The page this session mounted (foreman_page), with the pin that serves it; null = none. */
   page: SessionPage | null;
+  /** Human title: Claude's own generated transcript title, else its registry name; null = none known. */
+  title: string | null;
+  /** The first ~200 characters of the latest reply, as plain text on one line; null = no transcript read. */
+  preview: string | null;
+  /** Where this session sits in the inbox (docs/TODO/03_feed.md). */
+  attention: Attention;
+  /** Why it needs the human, in one plain line ("Permission prompt", the open question's text); else null. */
+  attention_reason: string | null;
+  /** When the latest transcript entry of the latest turn was written; null = no transcript read. */
+  last_turn_at: string | null;
+  /** Which board column this session belongs in (docs/TODO/06_board.md). The board uses this, not `attention`. */
+  triage: Triage;
+  /** One plain line saying why it is in that column ("Permission prompt", "Asks 2 things", "Finished, nothing asked"). */
+  triage_reason: string | null;
+  /** What the latest finished turn amounts to, so the human need not read it; null = no finished turn read yet. */
+  digest: Digest | null;
+  /** The human's latest prompt squeezed to one line (≤ 160 chars): what this session was asked to do. */
+  task: string | null;
+  /** While working: the latest tool step in plain words ("Edit src/daemon/hub.ts", "Bash", "3 subagents"); else null. */
+  doing: string | null;
+  /** While working: when the current turn started and how many tool calls it has made so far. */
+  turn_started_at: string | null;
+  turn_tools: number;
+}
+
+/**
+ * Board columns, most urgent first:
+ * - `blocked`: the agent has stopped and cannot continue without the human (permission dialog,
+ *   unanswered question, a blocking foreman_ask).
+ * - `decide`: the turn ended and its reply asks the human for something (a question, a choice, a
+ *   go-ahead, a command to run). Unread.
+ * - `review`: the turn ended, nothing is asked, the human hasn't looked yet. Clearable in bulk.
+ * - `working`: mid-turn.
+ * - `idle`: read, or finished so long ago that it no longer deserves attention (stale).
+ */
+export type Triage = "blocked" | "decide" | "review" | "working" | "idle";
+
+/** A finished turn boiled down. Derived from the transcript's final reply; every string is plain text. */
+export interface Digest {
+  /** The outcome in one sentence (≤ 200 chars). */
+  headline: string;
+  outcome: "done" | "partial" | "failed" | "question" | "unknown";
+  /** What the agent explicitly wants from the human, one short line each (≤ 4 × 160 chars). */
+  asks: string[];
+  /** Commands or steps the human must run themselves: deploys, migrations, pushes (≤ 3 × 200 chars). */
+  ship: string[];
+  /** Things worth knowing that need no action: a risk, a security note, a surprise (≤ 3 × 160 chars). */
+  notes: string[];
+  /** `heuristic`: extracted by rules from the reply. `model`: summarised by a small model (opt-in). */
+  source: "heuristic" | "model";
+  /** uuid of the transcript entry this digest describes. */
+  for_entry: string;
+}
+
+/** `GET/PUT /api/v1/settings` — daemon settings the UI may change. */
+export interface Settings {
+  /** Summarise finished turns with a small Claude model instead of rules. Off by default: it spends usage. */
+  model_digests: boolean;
+  /** Hours after which an unread finished turn stops asking for attention and drops to `idle`. */
+  stale_after_hours: number;
+  /** The briefer (docs/TODO/07_foreman_agent.md, F1): `auto` refreshes as the sessions that need the human change, `manual` only on "Brief me". */
+  briefing: "off" | "manual" | "auto";
+  /** Floor between automatic briefings, in minutes. */
+  briefing_min_minutes: number;
+  /** The Claude model alias the briefer runs on (`claude -p --model …`). */
+  briefing_model: string;
+}
+
+/** One thing the briefer says needs the human, in priority order. Every string is plain text. */
+export interface BriefingItem {
+  /** SessionView id (validated against the sessions it was shown). */
+  session: string;
+  kind: "blocked" | "decide" | "review" | "fyi";
+  /** 1 = first. */
+  priority: number;
+  title: string;
+  /** The question or decision restated in a line or two, standalone. */
+  ask: string;
+  /** What the briefer would answer, phrased as the reply to send. */
+  recommendation: string;
+  why: string;
+  confidence: "low" | "med" | "high";
+  reversible: boolean;
+}
+
+/** The briefer's latest note (strict JSON from an isolated `claude -p`, validated and clipped). */
+export interface Briefing {
+  generated_at: string;
+  model: string;
+  /** One sentence on the state of the team. */
+  headline: string;
+  items: BriefingItem[];
+  /** Finished, nothing needed. */
+  done: { session: string; line: string }[];
+  stuck: { session: string; line: string }[];
+  /** How many sessions it judged safe to ignore. */
+  ignore: number;
+  /** The sessions that needed the human when it was written (`id:triage:digest entry`), for staleness. */
+  basis: string[];
+  /** How long the run took and how large its snapshot was. */
+  ms: number;
+  snapshot_chars: number;
+}
+
+/** `GET /api/v1/briefing`, and the SSE `briefing` event. */
+export interface BriefingState {
+  /** `Settings.briefing`, so the panel can show itself off. */
+  mode: Settings["briefing"];
+  briefing: Briefing | null;
+  /** A briefing run is in flight. */
+  running: boolean;
+  /** Why the latest run failed (the previous briefing is kept); null after a success. */
+  error: string | null;
+  /** Sessions in the briefing whose state moved on since it was written. */
+  moved: string[];
+  /** The set of sessions needing the human differs from the briefing's basis. */
+  stale: boolean;
+  /** Recent ask-box exchanges, oldest first (daemon memory only). */
+  qa: { question: string; answer: string; at: string }[];
+  /** An ask is in flight. */
+  asking: boolean;
+}
+
+/** `POST /api/v1/briefing/ask`. */
+export interface BriefingAskRequest {
+  question: string;
+}
+
+/**
+ * Inbox order: `needs_you` (a native dialog, an open blocking question, an unanswered
+ * AskUserQuestion) → `unread` (idle or ended, latest reply newer than the human's read mark) →
+ * `working` → `quiet` (idle and read, or nothing to read).
+ */
+export type Attention = "needs_you" | "unread" | "working" | "quiet";
+
+/** One human prompt and everything the agent did until the next one, read from Claude's transcript. */
+export interface ThreadTurn {
+  /** Stable id: the uuid of the turn's first transcript entry. Also the paging cursor. */
+  id: string;
+  at: string | null;
+  /** The human's prompt; null for a leading turn with no prompt (e.g. a resumed session). */
+  prompt: string | null;
+  /** The agent's text messages in order (Markdown). The last one is the turn-end reply. */
+  replies: { uuid: string; at: string | null; text: string }[];
+  /** Tool use in this turn, summarised: never bodies or results. */
+  tools: { count: number; names: string[]; paths: string[] };
+  /** An AskUserQuestion still unanswered at the end of this turn; null otherwise. */
+  open_question: { question: string; options: string[] } | null;
+}
+
+/** `GET /sessions/:id/thread?before=<turn id>&limit=<n>` — content comes from Claude's files at request time; Foreman stores none of it. */
+export interface ThreadResponse {
+  session: string;
+  title: string | null;
+  /** Oldest first. */
+  turns: ThreadTurn[];
+  /** Pass as `before` to load older turns; null = this is the start. */
+  more_before: string | null;
+  /** uuid of the newest transcript entry in the thread; send it to mark the thread read. */
+  last_entry: string | null;
+  /** The human's read mark (a `last_entry` value); null = never read. */
+  read_upto: string | null;
+  /** False when no transcript could be found or read for this session. */
+  available: boolean;
+}
+
+/** `POST /sessions/:id/read` — `upto: null` marks the thread unread again. */
+export interface ReadRequest {
+  upto: string | null;
 }
 
 export interface SessionPage {
@@ -252,6 +421,10 @@ export type StreamEvent =
   | { type: "pins"; pins: PinView[] }
   /** A file in a pinned page's folder changed (debounced): the host reloads that frame. */
   | { type: "page"; pin_id: string }
+  /** This session's thread has new transcript content: an open thread refetches. */
+  | { type: "thread"; id: string }
+  /** The briefer's state changed (a run started or ended, a new briefing, staleness, an answer). */
+  | { type: "briefing"; briefing: BriefingState }
   | { type: "resync_required"; epoch: string };
 
 /** Browser ⇄ daemon terminal WebSocket frames (JSON text). */

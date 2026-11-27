@@ -18,25 +18,15 @@ export const modeLabel: Record<SessionMode, string> = {
   registry_only: "registry only",
 };
 
-/** Attention order: blocking first, then waiting, working, the rest; ended last. */
-const stateRank: Record<ActivityState, number> = {
-  waiting_permission: 0,
-  waiting_input: 1,
-  working: 2,
-  starting: 3,
-  finishing: 4,
-  idle: 5,
-  unknown: 6,
-  dead: 7,
-};
+/** When a session last moved: its latest turn, else its latest hook event, else its start. */
+export function lastMoved(s: SessionView): string {
+  return s.last_turn_at ?? s.last_event_at ?? s.state_since ?? s.started_at ?? "";
+}
 
-export function sortSessions(list: SessionView[]): SessionView[] {
-  return [...list].sort(
-    (a, b) =>
-      stateRank[a.state] - stateRank[b.state] ||
-      (b.last_event_at ?? "").localeCompare(a.last_event_at ?? "") ||
-      a.id.localeCompare(b.id),
-  );
+/** Keys never fire while typing in a form field or the terminal (xterm uses a textarea). */
+export function isTyping(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false;
+  return t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || t.closest(".xterm") !== null;
 }
 
 export function basename(p: string): string {
@@ -45,7 +35,7 @@ export function basename(p: string): string {
 }
 
 export function sessionTitle(s: SessionView): string {
-  return s.name ?? `session ${s.native_id.slice(0, 8)}`;
+  return s.title ?? s.name ?? `session ${s.native_id.slice(0, 8)}`;
 }
 
 /** Shorten a path under the project root to a relative one for display. */
@@ -65,6 +55,28 @@ export function relTime(ts: string | null, now: number): string | null {
   const h = Math.round(m / 60);
   if (h < 48) return `${h} h ago`;
   return `${Math.round(h / 24)} d ago`;
+}
+
+/** Compact age for list rows: "now", "4m", "3h", "2d". */
+export function ago(ts: string | null, now: number): string | null {
+  if (!ts) return null;
+  const t = Date.parse(ts);
+  if (Number.isNaN(t)) return null;
+  const m = Math.floor(Math.max(0, now - t) / 60_000);
+  if (m < 1) return "now";
+  if (m < 60) return `${m}m`;
+  const h = Math.floor(m / 60);
+  return h < 48 ? `${h}h` : `${Math.floor(h / 24)}d`;
+}
+
+/** Running time of a turn: "0:42", "12:05", "1h 04m". */
+export function elapsed(ts: string | null, now: number): string | null {
+  if (!ts) return null;
+  const t = Date.parse(ts);
+  if (Number.isNaN(t)) return null;
+  const s = Math.floor(Math.max(0, now - t) / 1000);
+  if (s < 3600) return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`;
 }
 
 export function clock(ts: string | null): string | null {

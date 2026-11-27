@@ -42,6 +42,8 @@ let pins: InstanceType<typeof Pins>;
 let edits: InstanceType<typeof PageEdits>;
 
 beforeAll(async () => {
+  // The Hub resolves claude from config.json: pin it to a no-op so no test can start a real model run.
+  writeFileSync(join(home, "config.json"), JSON.stringify({ claude_executable: "/usr/bin/true" }));
   secret = loadOrCreateSecret();
   bearer = { Authorization: `Bearer ${secret}`, "Content-Type": "application/json" };
   projection = new Projection();

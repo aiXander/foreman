@@ -1,5 +1,5 @@
 // Thin fetch wrapper for the daemon's /api/v1. Auth is the HttpOnly cookie set by `foreman open`.
-import type { LaunchOptions, LaunchRequest, LaunchResponse, PinAgentResponse, SendRequest, SessionDetailResponse, SessionsResponse, StopInfo, TellRequest, TrayPutRequest, TrayView } from "../shared/api";
+import type { BriefingState, LaunchOptions, LaunchRequest, LaunchResponse, PinAgentResponse, ReadRequest, SendRequest, SessionDetailResponse, SessionsResponse, Settings, StopInfo, TellRequest, ThreadResponse, TrayPutRequest, TrayView } from "../shared/api";
 
 export class Unauthorized extends Error {}
 
@@ -33,6 +33,14 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 export const api = {
   sessions: () => call<SessionsResponse>("/api/v1/sessions"),
   session: (id: string) => call<SessionDetailResponse>(`/api/v1/sessions/${encodeURIComponent(id)}`),
+  thread: (id: string, before: string | null, limit: number) =>
+    call<ThreadResponse>(`${sess(id)}/thread?${new URLSearchParams({ limit: String(limit), ...(before ? { before } : {}) })}`),
+  markRead: (id: string, upto: string | null) => post<unknown>(`${sess(id)}/read`, { upto } satisfies ReadRequest),
+  settings: () => call<Settings>("/api/v1/settings"),
+  putSettings: (body: Settings) => call<Settings>("/api/v1/settings", { method: "PUT", body: JSON.stringify(body) }),
+  briefing: () => call<BriefingState>("/api/v1/briefing"),
+  refreshBriefing: () => post<BriefingState>("/api/v1/briefing/refresh", {}),
+  askBriefing: (question: string) => post<{ answer: string }>("/api/v1/briefing/ask", { question }),
   launchOptions: () => call<LaunchOptions>("/api/v1/launch-options"),
   launch: (req: LaunchRequest) => call<LaunchResponse>("/api/v1/terminals", { method: "POST", body: JSON.stringify(req) }),
   retryBatch: (session: string, batch: string) => post<{ ok: true }>(`${sess(session)}/batches/${encodeURIComponent(batch)}/retry`, {}),

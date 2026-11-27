@@ -1,6 +1,7 @@
 // ~/.foreman/config.json and the run/<service>.json service records.
 import { existsSync, statSync } from "node:fs";
 import { delimiter, join } from "node:path";
+import type { Settings } from "./api";
 import { ensureHome, paths } from "./paths";
 import { qualifiedTool, TOOLS } from "./protocol";
 import { liveness, selfStart, type Liveness } from "./proc";
@@ -19,6 +20,8 @@ export interface Config {
   extra_origins: string[];
   /** Absolute path to the real Claude executable; null = resolve from PATH, skipping wrappers. */
   claude_executable: string | null;
+  /** Project roots (canonical worktree roots) whose sessions get the full mandatory contract; all others get the light one. */
+  full_contract_projects?: string[];
 }
 
 const DEFAULT_PORT = 7717;
@@ -33,9 +36,39 @@ export function loadConfig(): Config {
     page_port: Number.isInteger(raw.page_port) ? raw.page_port! : Number(process.env.FOREMAN_PAGE_PORT) || port + 1,
     extra_origins: Array.isArray(raw.extra_origins) ? raw.extra_origins : [],
     claude_executable: typeof raw.claude_executable === "string" ? raw.claude_executable : null,
+    full_contract_projects: Array.isArray(raw.full_contract_projects) ? raw.full_contract_projects.filter((p) => typeof p === "string").map((p) => p.replace(/(.)\/+$/, "$1")) : [],
   };
 }
 
+/** Settings the UI may change (`GET/PUT /api/v1/settings`), stored in config.json beside the rest. */
+const SETTINGS_DEFAULT: Settings = { model_digests: false, stale_after_hours: 12, briefing: "auto", briefing_min_minutes: 5, briefing_model: "opus" };
+const inRange = (lo: number, hi: number) => (n: unknown) => typeof n === "number" && Number.isFinite(n) && n > lo && n <= hi;
+/** Per key: its validator and the sentence a bad value gets. */
+const SETTINGS_RULES: { [K in keyof Settings]: [(v: unknown) => boolean, string] } = {
+  model_digests: [(v) => typeof v === "boolean", "model_digests must be true or false"],
+  stale_after_hours: [inRange(0, 24 * 365), "stale_after_hours must be a number of hours above 0"],
+  briefing: [(v) => v === "off" || v === "manual" || v === "auto", 'briefing must be "off", "manual" or "auto"'],
+  briefing_min_minutes: [inRange(0, 24 * 60), "briefing_min_minutes must be a number of minutes above 0"],
+  // Same rule as isolated.ts MODEL_RE: an alias or id, never something that reads as a flag.
+  briefing_model: [(v) => typeof v === "string" && /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/i.test(v), "briefing_model must be a model alias such as opus"],
+};
+const SETTINGS_KEYS = Object.keys(SETTINGS_RULES) as (keyof Settings)[];
+
+export function loadSettings(): Settings {
+  const raw = readJson<Record<string, unknown>>(paths.config()) ?? {};
+  return Object.fromEntries(SETTINGS_KEYS.map((k) => [k, SETTINGS_RULES[k][0](raw[k]) ? raw[k] : SETTINGS_DEFAULT[k]])) as unknown as Settings;
+}
+
+/** Merge a validated patch (only known keys) into config.json, keeping every other key; throws on a bad value. */
+export function saveSettings(patch: Record<string, unknown>): Settings {
+  const known = SETTINGS_KEYS.filter((k) => k in patch && patch[k] !== undefined);
+  for (const k of known) if (!SETTINGS_RULES[k][0](patch[k])) throw new TypeError(SETTINGS_RULES[k][1]);
+  ensureHome();
+  const raw = readJson<Record<string, unknown>>(paths.config()) ?? {};
+  const next = { ...loadSettings(), ...Object.fromEntries(known.map((k) => [k, patch[k]])) } as Settings;
+  writeJsonAtomic(paths.config(), { ...raw, ...next });
+  return next;
+}
 
 /**
  * The real Claude binary. PATH wrappers (c11's session-resume shim lives in an app bundle's

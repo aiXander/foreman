@@ -83,7 +83,7 @@ const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
  */
 export function renderBatch(actions: BatchAction[], w: WorkState, edits?: string): string {
   const lines = actions.map((a, i) => `${i + 1}. ${renderAction(a, w)} [action ${a.action_id}]`);
-  const text = [...(edits ? [edits, ""] : []), ...lines, "When done, acknowledge with foreman_inbox: seen, then acted for each action (applied, declined or blocked + note)."].join("\n");
+  const text = [...(edits ? [edits, ""] : []), ...lines, "If your Foreman contract asks for acknowledgements, ack with foreman_inbox when done: seen, then acted for each action (applied, declined or blocked + note)."].join("\n");
   return text.replace(/\r\n?/g, "\n").replace(CONTROL, "\ufffd");
 }
 

@@ -8,6 +8,7 @@
 // batch markers and never kept.
 import { appendFileSync, renameSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { loadConfig } from "../shared/config";
 import { buildContract } from "../shared/contract";
 import { batchMarkers, claimNext, hookContext, onUserPrompt, settle } from "../shared/delivery";
 import { ActivityHook, type Payload } from "../shared/events";
@@ -118,9 +119,8 @@ async function activity(event: string, input: any): Promise<void> {
 }
 
 /** The contract's peers block (§10): best effort within its budget; a failure only omits it. */
-function startPeers(session: string, input: any): string | null {
+function startPeers(session: string, project: string | undefined, input: any): string | null {
   try {
-    const project = readManifest(session)?.project;
     if (!project) return null;
     return contractPeers(readPeers({ session, native_id: String(input.session_id).trim(), project }, PEER_BUDGET_MS.hook));
   } catch (e: any) {
@@ -157,7 +157,9 @@ async function main(): Promise<void> {
     try {
       const reg = registerSessionStart(input);
       // The one deliberate behaviour change: the protocol contract (§6.3); no target — stamp.ts adds it per call.
-      const additionalContext = buildContract({ target: reg.target, mode: reg.mode, source: reg.source, tools: [...HANDLED_TOOLS], peers: startPeers(reg.session, input), pagesDir: paths.sessionPages(reg.session) });
+      const project = readManifest(reg.session)?.project;
+      const full = !!project && !!loadConfig().full_contract_projects?.includes(project);
+      const additionalContext = buildContract({ target: reg.target, mode: reg.mode, source: reg.source, tools: [...HANDLED_TOOLS], peers: startPeers(reg.session, project, input), pagesDir: paths.sessionPages(reg.session), full });
       process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: "SessionStart", additionalContext } }) + "\n");
     } catch (e: any) {
       log(event, `registration failed: ${e?.code ?? ""} ${e?.message ?? e}`);

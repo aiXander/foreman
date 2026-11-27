@@ -1,5 +1,10 @@
 # Foreman — build plan
 
+> **Superseded for direction and build order by [00_roadmap.md](00_roadmap.md) (2026-11-26).** This
+> file remains the record of the contracts and decisions behind built phases 1–3; code comments cite
+> its § numbers. Its "Next", phase 4 (inbox) and checkpoint sections are replaced by the roadmap's
+> phases A–D. Decisions D3, D4, D11, D15 and D19 are reversed or relaxed there (approved by Xander 2026-11-26).
+
 > **v3.3 · 2026-09-28. Phase 1 ("host + see") is built; the phase-0 spike passed every gate** —
 > verdict table in §18.1. The product decisions in §19 remain authoritative; unbuilt contracts below
 > are still the spec.
@@ -103,6 +108,7 @@ means the stated API/evidence exists. Rows marked "phase 0" were re-verified liv
 | SessionStart supplies PID and exports identity to MCP | **Wrong assumption** | Hook JSON identifies conversation/cwd/transcript, not a guaranteed agent PID. `CLAUDE_ENV_FILE` affects later Bash commands, not an already spawned MCP server. Use §6.2 binding. |
 | A 10k-line raw PTY ring reconstructs a terminal | **Wrong** | Terminal output is stateful escape sequences, not lines. Use emulator snapshots plus ordered deltas; validate restore fidelity. [xterm headless/serialization](https://github.com/xtermjs/xterm.js#nodejs-support). |
 | JSONL is automatically crash-safe; hooks provide cost/context for free | **Wrong / overstated** | JSONL needs writer serialization and torn-write handling (§6.1). Cost/context are optional adapter data, not mandatory hook fields or phase-1 exit criteria. |
+| A plugin can start an idle turn without typing into the terminal | **Documented, not yet tried (2026-10-23, Claude Code 2.1.309)** | Claude Code **mods** (in-process plugin JS): `$.prompt.submit` waits for idle and starts a turn; it is dropped after Esc until the user types again. A possible replacement for ptyd's paste path; also native TUI buttons, but no HTML. Spike plan: [02_mods_and_c11.md](02_mods_and_c11.md). |
 
 The retained landscape conclusion is narrow: build the structured attention layer and reuse
 terminal/rendering libraries. Do not claim no competitor exists. No competitor's code is needed;
